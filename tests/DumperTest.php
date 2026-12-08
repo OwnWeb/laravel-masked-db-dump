@@ -34,6 +34,14 @@ class DumperTest extends TestCase
             'database' => ':memory:',
             'prefix'   => '',
         ]);
+        $app['config']->set('database.connections.pgsql', [
+            'driver'   => 'pgsql',
+            'host'     => env('PGHOST', '127.0.0.1'),
+            'port'     => env('PGPORT', '5432'),
+            'database' => env('PGDATABASE', 'postgres'),
+            'username' => env('PGUSER', 'postgres'),
+            'password' => env('PGPASSWORD', ''),
+        ]);
     }
 
     /** @test */
@@ -664,6 +672,105 @@ class DumperTest extends TestCase
         $this->assertSame('previous dump', file_get_contents($outputFile));
         $this->assertFileDoesNotExist($outputFile . '.part');
         unlink($outputFile);
+    }
+
+    /** @test */
+    public function it_writes_an_empty_string_as_a_string_literal()
+    {
+        $this->loadLaravelMigrations();
+        $this->insertUsers(1);
+
+        $dump = $this->dumpUsersTable(function (TableDefinition $table) {
+            $table->replace('name', '');
+        });
+
+        $this->assertSame(
+            "INSERT INTO `users` (`id`, `name`, `email`, `email_verified_at`, `password`, `remember_token`, `created_at`, `updated_at`) "
+            . "VALUES ('1', '', 'marcel1@beyondco.de', NULL, 'test', NULL, '2021-01-01 00:00:00', '2021-01-01 00:00:00');" . PHP_EOL,
+            $dump
+        );
+    }
+
+    /** @test */
+    public function it_writes_booleans_as_literals_that_every_platform_accepts()
+    {
+        $this->loadLaravelMigrations();
+        $this->insertUsers(1);
+
+        $dump = $this->dumpUsersTable(function (TableDefinition $table) {
+            $table->replace('name', true)->replace('password', false);
+        });
+
+        $this->assertSame(
+            "INSERT INTO `users` (`id`, `name`, `email`, `email_verified_at`, `password`, `remember_token`, `created_at`, `updated_at`) "
+            . "VALUES ('1', '1', 'marcel1@beyondco.de', NULL, '0', NULL, '2021-01-01 00:00:00', '2021-01-01 00:00:00');" . PHP_EOL,
+            $dump
+        );
+    }
+
+    /** @test */
+    public function it_writes_empty_strings_and_booleans_that_postgresql_imports()
+    {
+        $connection = $this->postgresqlConnection();
+        $connection->beginTransaction();
+
+        try {
+            $connection->statement('CREATE EXTENSION IF NOT EXISTS citext');
+            $connection->statement('CREATE TABLE masked_dump_types (
+                id bigserial PRIMARY KEY,
+                active boolean,
+                archived boolean,
+                quantity integer,
+                price numeric(10, 2),
+                options jsonb,
+                starts_at timestamptz,
+                email citext,
+                note text,
+                comment text
+            )');
+            $connection->table('masked_dump_types')->insert([
+                'active' => true,
+                'archived' => false,
+                'quantity' => 42,
+                'price' => '12.50',
+                'options' => json_encode(['quote' => "it's", 'backslash' => "a\\b\nc"]),
+                'starts_at' => '2021-01-01 10:00:00+02',
+                'email' => 'Marcel@BeyondCo.de',
+                'note' => '',
+                'comment' => null,
+            ]);
+            $rowsBeforeDump = $this->selectRows($connection, 'masked_dump_types');
+
+            $outputFile = base_path('test.sql');
+            $this->app['config']['masked-dump.default'] = DumpSchema::define('pgsql')->include('masked_dump_types');
+            $this->artisan('db:masked-dump', ['output' => $outputFile])->run();
+
+            $connection->table('masked_dump_types')->delete();
+            $connection->unprepared(file_get_contents($outputFile));
+
+            $this->assertSame($rowsBeforeDump, $this->selectRows($connection, 'masked_dump_types'));
+        } finally {
+            $connection->rollBack();
+        }
+    }
+
+    protected function postgresqlConnection()
+    {
+        try {
+            $connection = DB::connection('pgsql');
+            $connection->getPdo();
+        } catch (\Throwable $exception) {
+            $this->markTestSkipped('No PostgreSQL server (set PGHOST, PGPORT, PGDATABASE, PGUSER, PGPASSWORD): ' . $exception->getMessage());
+        }
+
+        return $connection;
+    }
+
+    protected function selectRows($connection, string $tableName)
+    {
+        return $connection->table($tableName)->get()->map(function ($row) {
+            return (array) $row;
+        })->all();
     }
 
     protected function dumpAndMeasurePeakMemory(string $outputFile)

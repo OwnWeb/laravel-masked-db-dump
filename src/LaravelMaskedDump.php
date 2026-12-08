@@ -77,8 +77,9 @@ class LaravelMaskedDump
 
             if ($value === null) {
                 $insertRow[$column] = 'NULL';
-            } elseif ($value === '') {
-                $insertRow[$column] = '""';
+            } elseif (is_bool($value)) {
+                // Quoted, so that PostgreSQL also accepts it in an integer column, where TRUE and FALSE fail.
+                $insertRow[$column] = $value ? "'1'" : "'0'";
             } else {
                 $insertRow[$column] = $this->platform->quoteStringLiteral($value);
             }
