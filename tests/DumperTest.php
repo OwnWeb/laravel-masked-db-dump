@@ -754,6 +754,26 @@ class DumperTest extends TestCase
         }
     }
 
+    /** @test */
+    public function it_passes_the_same_faker_to_every_replaced_value_of_a_column()
+    {
+        $this->loadLaravelMigrations();
+        $this->insertUsers(3);
+
+        $fakers = [];
+        $this->dumpUsersTable(function (TableDefinition $table) use (&$fakers) {
+            $table->replace('name', function (Generator $faker) use (&$fakers) {
+                $fakers[] = $faker;
+
+                return $faker->name();
+            });
+        });
+
+        $this->assertCount(3, $fakers);
+        $this->assertSame($fakers[0], $fakers[1]);
+        $this->assertSame($fakers[0], $fakers[2]);
+    }
+
     protected function postgresqlConnection()
     {
         try {

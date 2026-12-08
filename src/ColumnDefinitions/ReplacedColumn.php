@@ -10,6 +10,9 @@ class ReplacedColumn implements Column
     protected $column;
     protected $replacer;
 
+    /** @var \Faker\Generator|null */
+    protected $faker;
+
     public function __construct(string $column, $replacer)
     {
         $this->column = $column;
@@ -18,10 +21,10 @@ class ReplacedColumn implements Column
 
     public function modifyValue($value)
     {
-        $faker = Factory::create();
-
         if (is_callable($this->replacer)) {
-            return call_user_func_array($this->replacer, [$faker, $value]);
+            $this->faker ??= Factory::create();
+
+            return call_user_func_array($this->replacer, [$this->faker, $value]);
         }
 
         return $this->replacer;

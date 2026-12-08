@@ -189,6 +189,8 @@ return [
 
 When dumping your data, the dump will now contain a safe, randomly generated email address for every user.
 
+The same Faker instance is used for every row of a column. So `$faker->unique()` gives unique values across the whole column: it keeps every value it generated in memory, and throws an `OverflowException` once it runs out of unique values.
+
 ## Optimizing large datasets
 
 The dump is written to the output file as it is generated, so its size does not affect memory usage.
