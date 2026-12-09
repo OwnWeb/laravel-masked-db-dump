@@ -71,21 +71,45 @@ class LaravelMaskedDump
         $insertRow = [];
 
         foreach ($row as $column => $value) {
+            // pdo_pgsql returns bytea columns as streams, the only driver to do so.
+            $isBytea = is_resource($value);
+            if ($isBytea) {
+                $value = stream_get_contents($value);
+            }
+
             if ($columnDefinition = $table->findColumn($column)) {
                 $value = $columnDefinition->modifyValue($value);
             }
 
-            if ($value === null) {
-                $insertRow[$column] = 'NULL';
-            } elseif (is_bool($value)) {
-                // Quoted, so that PostgreSQL also accepts it in an integer column, where TRUE and FALSE fail.
-                $insertRow[$column] = $value ? "'1'" : "'0'";
-            } else {
-                $insertRow[$column] = $this->platform->quoteStringLiteral($value);
-            }
+            $insertRow[$column] = $isBytea && is_string($value)
+                ? $this->byteaLiteral($value)
+                : $this->literal($value);
         }
 
         return $insertRow;
+    }
+
+    protected function literal($value)
+    {
+        if ($value === null) {
+            return 'NULL';
+        }
+
+        if (is_bool($value)) {
+            // Quoted, so that PostgreSQL also accepts it in an integer column, where TRUE and FALSE fail.
+            return $value ? "'1'" : "'0'";
+        }
+
+        return $this->platform->quoteStringLiteral($value);
+    }
+
+    /**
+     * Bytes such as a null byte or invalid UTF-8 cannot be written in a string literal. Unlike '\x...',
+     * decode() does not depend on the standard_conforming_strings setting.
+     */
+    protected function byteaLiteral(string $bytes)
+    {
+        return "decode('" . bin2hex($bytes) . "', 'hex')";
     }
 
     protected function getPlatform(DatabaseConnection $connection)

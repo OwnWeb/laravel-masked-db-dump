@@ -709,7 +709,7 @@ class DumperTest extends TestCase
     }
 
     /** @test */
-    public function it_writes_empty_strings_and_booleans_that_postgresql_imports()
+    public function it_writes_empty_strings_booleans_and_bytes_that_postgresql_imports()
     {
         $connection = $this->postgresqlConnection();
         $connection->beginTransaction();
@@ -726,7 +726,8 @@ class DumperTest extends TestCase
                 starts_at timestamptz,
                 email citext,
                 note text,
-                comment text
+                comment text,
+                picture bytea
             )');
             $connection->table('masked_dump_types')->insert([
                 'active' => true,
@@ -738,6 +739,7 @@ class DumperTest extends TestCase
                 'email' => 'Marcel@BeyondCo.de',
                 'note' => '',
                 'comment' => null,
+                'picture' => DB::raw("decode('00ff275c', 'hex')"),
             ]);
             $rowsBeforeDump = $this->selectRows($connection, 'masked_dump_types');
 
@@ -749,6 +751,36 @@ class DumperTest extends TestCase
             $connection->unprepared(file_get_contents($outputFile));
 
             $this->assertSame($rowsBeforeDump, $this->selectRows($connection, 'masked_dump_types'));
+        } finally {
+            $connection->rollBack();
+        }
+    }
+
+    /** @test */
+    public function it_masks_and_replaces_postgresql_bytea_columns()
+    {
+        $connection = $this->postgresqlConnection();
+        $connection->beginTransaction();
+
+        try {
+            $connection->statement('CREATE TABLE masked_dump_files (id serial PRIMARY KEY, content bytea, thumbnail bytea)');
+            $connection->table('masked_dump_files')->insert([
+                'content' => DB::raw("decode('00ff', 'hex')"),
+                'thumbnail' => DB::raw("decode('01', 'hex')"),
+            ]);
+
+            $outputFile = base_path('test.sql');
+            $this->app['config']['masked-dump.default'] = DumpSchema::define('pgsql')
+                ->include('masked_dump_files')
+                ->table('masked_dump_files', function (TableDefinition $table) {
+                    $table->mask('content')->replace('thumbnail', null);
+                });
+            $this->artisan('db:masked-dump', ['output' => $outputFile])->run();
+
+            $this->assertSame(
+                "INSERT INTO \"masked_dump_files\" (\"id\", \"content\", \"thumbnail\") VALUES ('1', decode('7878', 'hex'), NULL);" . PHP_EOL,
+                file_get_contents($outputFile)
+            );
         } finally {
             $connection->rollBack();
         }
@@ -789,7 +821,9 @@ class DumperTest extends TestCase
     protected function selectRows($connection, string $tableName)
     {
         return $connection->table($tableName)->get()->map(function ($row) {
-            return (array) $row;
+            return array_map(function ($value) {
+                return is_resource($value) ? stream_get_contents($value) : $value;
+            }, (array) $row);
         })->all();
     }
 
